@@ -157,3 +157,18 @@ def test_work_list_from_a_column_colour_filter_tracks_resolved_rows(loaded):
     loaded.post("/api/sheet/cells", json={"edits": [{"sku": skus[0], "field": "inventory", "value": "FALSE"}, {"sku": skus[0], "field": "listed", "value": "FALSE"}]})
     got = loaded.get(f"/api/work/{w['id']}").json()
     assert skus[0] in got["resolved"] and got["total"] == len(skus) and skus[0] in got["edited"]   # fixed rows stay, marked
+
+
+def test_percent_columns_filter_blanks_and_values(loaded):
+    def ask(**q):
+        r = loaded.post("/api/sheet/skus", json=q)
+        assert r.status_code == 200, r.text
+        return sorted(r.json()["skus"])
+
+    db.conn().execute("UPDATE products SET promo_pct=NULL")
+    db.conn().execute("UPDATE products SET promo_pct=0.2 WHERE sku IN ('SKU-1','SKU-3')")
+    assert ask(cf_promo_pct="(not blank)") == ["SKU-1", "SKU-3"]
+    assert ask(cf_promo_pct="(blank)") == ["SKU-2", "SKU-4"]
+    assert ask(cf_promo_pct="=0.2") == ["SKU-1", "SKU-3"]                 # the menu turns a typed 20 (or 20%) into 0.2
+    db.conn().execute("UPDATE products SET run_at=NULL WHERE sku='SKU-4'")
+    assert "SKU-4" in ask(cf_run_at="(blank)") and "SKU-4" not in ask(cf_run_at="(not blank)")

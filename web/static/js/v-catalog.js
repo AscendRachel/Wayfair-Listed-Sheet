@@ -79,7 +79,7 @@ const COLS = [
   { k: "title_check", l: "Title Check", w: 300, t: "text", calc: 1, tip: "Does the Amazon title still describe the catalog item? Type OK to accept it (that lifts OOS Different Item)." },
 ];
 const READ_ONLY = {};                                  // columns nobody can type in (none at the moment)
-const NO_FILTER = new Set(["markup_pct", "promo_pct", "title_check"]);
+const NO_FILTER = new Set(["title_check"]);
 const NO_DROPDOWN = new Set(["sku", "name", "link", "asin", "title", "title_check"]);       // identity columns can't be dropdowns
 const PRESETS = {
   "All columns": null,
@@ -206,16 +206,20 @@ const COND_TEXT = [["", "None"], ["(blank)", "Is empty"], ["(not blank)", "Is no
   ["sw", "Text starts with"], ["ew", "Text ends with"], ["eq", "Text is exactly"]];
 const COND_NUM = [["", "None"], ["(blank)", "Is empty"], ["(not blank)", "Is not empty"], [">", "Greater than"], [">=", "Greater than or equal to"],
   ["<", "Less than"], ["<=", "Less than or equal to"], ["=", "Is equal to"], ["!=", "Is not equal to"], ["..", "Is between"]];
-const condKind = (c) => (c.t === "money" || c.t === "num" ? "num" : c.t === "text" ? "text" : "");
+const condKind = (c) => (c.t === "money" || c.t === "num" ? "num" : c.t === "pct" ? "pct" : c.t === "text" ? "text" : "");
+// A percentage column is kept as a fraction (0.2) but typed and shown as a percent: 20 or 20% means 0.2.
+const pctIn = (x) => { const t = String(x || "").replace(/[%\s]/g, ""); return t === "" || isNaN(+t) ? t : String(+(+t / 100).toFixed(8)); };
+const pctOut = (x) => { const t = String(x || "").trim(); return t === "" || isNaN(+t) ? t : String(+(+t * 100).toFixed(6)); };
 function condOf(v, kind) {                                // the condition a stored filter value stands for, to fill the form in again
   v = String(v || "");
   if (!v || pickedOf(v)) return { op: "", a: "", b: "" };
   if (v === "(blank)" || v === "(not blank)") return { op: v, a: "", b: "" };
   if (kind === "text") { const m = /^(nc|sw|ew|eq):([\s\S]*)$/.exec(v); return m ? { op: m[1], a: m[2], b: "" } : { op: "contains", a: v, b: "" }; }
   const r = /^\s*(-?\$?[\d.]+?)\s*\.\.\s*(-?\$?[\d.]+)\s*$/.exec(v);
-  if (r) return { op: "..", a: r[1], b: r[2] };
+  const out = kind === "pct" ? pctOut : (x) => x;
+  if (r) return { op: "..", a: out(r[1]), b: out(r[2]) };
   const m = /^(>=|<=|!=|>|<|=)?\s*([\s\S]*)$/.exec(v);
-  return { op: m[1] || "=", a: m[2], b: "" };
+  return { op: m[1] || "=", a: out(m[2]), b: "" };
 }
 function condString(op, a, b, kind) {
   if (!op) return "";
@@ -223,6 +227,7 @@ function condString(op, a, b, kind) {
   a = (a || "").trim(); b = (b || "").trim();
   if (!a) return "";
   if (kind === "text") return op === "contains" ? a : `${op}:${a}`;
+  if (kind === "pct") { a = pctIn(a); b = pctIn(b); }
   if (op === "..") return b ? `${a}..${b}` : "";
   return `${op}${a}`;
 }
@@ -273,7 +278,7 @@ function openColumnMenu(c, x, y, showValues) {
     ${sub("Sort by color", hasColors ? colorMenu("sortcolor", "sortcolornone", !S.F.sort.startsWith(sortKey), (k) => S.F.sort === sortKey + k) : "")}<hr>
     ${filterable ? `${sub("Filter by color", hasColors ? colorMenu("colorpick", "colorclear", !myColor, (k) => myColor === k) : "")}
       ${kind ? acc("cond", "Filter by condition", `<select name="op">${opts(kind === "text" ? COND_TEXT : COND_NUM, cond.op)}</select>
-        <input name="a" placeholder="Value" value="${esc(cond.a)}" ${!cond.op || cond.op.startsWith("(") ? "hidden" : ""}>
+        <input name="a" placeholder="${kind === "pct" ? "Percent, e.g. 20" : "Value"}" value="${esc(cond.a)}" ${!cond.op || cond.op.startsWith("(") ? "hidden" : ""}>
         <input name="b" placeholder="and" value="${esc(cond.b)}" ${cond.op === ".." ? "" : "hidden"}>
         <div class="prow2"><button type="button" class="btn small primary" data-hma="condapply">Apply</button><button type="button" data-hma="condclear">Remove</button></div>`, false) : ""}
       ${hasValues ? acc("values", "Filter by values", `<div class="mhead vload">Loading…</div>`, !!showValues) : ""}<hr>` : ""}

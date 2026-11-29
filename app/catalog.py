@@ -117,14 +117,14 @@ CF_TEXT = {"sku": "sku", "asin": "asin", "name": "name", "category": "category",
            "remarks": "remarks", "wayfair_sku_number": "wayfair_sku_number", "price": "price",
            "availability": "availability", "delivery": "delivery", "status": "COALESCE(status,'Not checked')",
            "title": "title", "checked_by": "checked_by", "amazon_variation": "amazon_variation",
-           "promo_status": "promo_status", "spn": "spn", "display_sku": "display_sku", "mpn": "mpn"}
+           "promo_status": "promo_status", "spn": "spn", "display_sku": "display_sku", "mpn": "mpn", "run_at": "run_at"}
 CF_BOOL = {"listed": "COALESCE(listed,0)", "inventory": "COALESCE(inventory,0)",
            "img": "CASE WHEN COALESCE(images,'') NOT IN ('', '[]') THEN 1 ELSE 0 END",
            "amz_img": "CASE WHEN COALESCE(amazon_image,'')<>'' THEN 1 ELSE 0 END"}
 CF_NUM = {"weight": "weight", "source_price": "source_price", "fee": "fee", "auto_price": "auto_price",
           "wayfair_price": "wayfair_price", "wayfair_qty": "wayfair_qty",
           "sold_total": "(COALESCE(sold_2025,0)+COALESCE(sold_2026,0))", "cost": "(source_price+fee)",
-          "markup_pct": "markup_pct", "promo_pct": "promo_pct", "price_num": "price_num",
+          "markup_pct": "ROUND(markup_pct,6)", "promo_pct": "ROUND(promo_pct,6)", "price_num": "price_num",   # rounded: 20% finds 0.2
           "selling": "((source_price+fee)*(1+markup_pct))",
           "promo_price": "CASE WHEN promo_pct<>1 THEN (source_price+fee)*(1+markup_pct)/(1-promo_pct) END",
           "sold_2025": "sold_2025", "sold_2026": "sold_2026"}
