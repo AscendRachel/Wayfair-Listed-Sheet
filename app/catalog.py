@@ -27,9 +27,8 @@ EDITABLE = {"name": str, "category": str, "variation": str, "upc": str, "source_
             "markup_pct": PCT, "promo_pct": PCT, "promo_status": str, "spn": str, "display_sku": str, "mpn": str,
             # filled by the scraper or an import, but a person can correct them in the sheet
             "asin": str, "price": str, "availability": str, "delivery": str, "run_at": str, "title": str, "checked_by": str, "amazon_variation": str, "amazon_image": str,
-            "dimensions": str,
             "wayfair_price": float, "wayfair_qty": float, "sold_2025": float, "sold_2026": float}
-FIELD_LABELS = {"dimensions": "Dimensions", "amazon_image": "Amazon image", "amazon_variation": "Amazon variation", "checked_by": "Scraped by", "wayfair_sku_number": "Wayfair SKU number", "asin": "ASIN", "price": "Price",
+FIELD_LABELS = {"amazon_image": "Amazon image", "amazon_variation": "Amazon variation", "checked_by": "Scraped by", "wayfair_sku_number": "Wayfair SKU number", "asin": "ASIN", "price": "Price",
                 "availability": "Availability", "delivery": "Estimated delivery", "run_at": "Last optimization run",
                 "wayfair_price": "Imported price", "wayfair_qty": "Imported inventory",
                 "sold_2025": "Product sold 2025", "sold_2026": "Product sold 2026", "name": "Product name", "category": "Category", "variation": "Variation", "upc": "UPC",
@@ -44,7 +43,7 @@ LIST_COLS = ("sku, asin, link, name, category, variation, upc, source, source_pr
              "listing_status, manual_status, remarks, price, availability, delivery, run_at, status, last_result, "
              "checked_by, wayfair_price, wayfair_qty, sold_2025, sold_2026, updated_at, updated_by, created_in_app, "
              "title, title_score, title_note, title_ok, wayfair_sku_number, wayfair_updated_at, fee, auto_price, "
-             "price_num, prev_price_num, price_alert_ack, ovr, extra, images, title_conflict, amazon_variation, amazon_image, dimensions, "
+             "price_num, prev_price_num, price_alert_ack, ovr, extra, images, title_conflict, amazon_variation, amazon_image, "
              "markup_pct, promo_pct, promo_status, spn, display_sku, mpn")
 
 # ------------------------------------------------------------------ queues
@@ -109,7 +108,7 @@ SORTS = {
     "category": "LOWER(category)", "listing_status": "listing_status", "manual_status": "manual_status",
     "sold_2025": "sold_2025", "sold_2026": "sold_2026", "wayfair_qty": "wayfair_qty", "asin": "asin",
     "remarks": "LOWER(remarks)", "variation": "LOWER(variation)", "upc": "upc", "source": "source",
-    "title": "LOWER(title)", "title_check": "title_score", "checked_by": "LOWER(checked_by)", "amazon_variation": "LOWER(amazon_variation)", "dimensions": "LOWER(dimensions)",
+    "title": "LOWER(title)", "title_check": "title_score", "checked_by": "LOWER(checked_by)", "amazon_variation": "LOWER(amazon_variation)",
 }
 
 # Column filters (?cf_<key>=...), like the filter row of a Google Sheets filter view.
@@ -118,7 +117,7 @@ CF_TEXT = {"sku": "sku", "asin": "asin", "name": "name", "category": "category",
            "remarks": "remarks", "wayfair_sku_number": "wayfair_sku_number", "price": "price",
            "availability": "availability", "delivery": "delivery", "status": "COALESCE(status,'Not checked')",
            "title": "title", "checked_by": "checked_by", "amazon_variation": "amazon_variation",
-           "promo_status": "promo_status", "spn": "spn", "display_sku": "display_sku", "mpn": "mpn", "run_at": "run_at", "dimensions": "dimensions"}
+           "promo_status": "promo_status", "spn": "spn", "display_sku": "display_sku", "mpn": "mpn", "run_at": "run_at"}
 CF_BOOL = {"listed": "COALESCE(listed,0)", "inventory": "COALESCE(inventory,0)",
            "img": "CASE WHEN COALESCE(images,'') NOT IN ('', '[]') THEN 1 ELSE 0 END",
            "amz_img": "CASE WHEN COALESCE(amazon_image,'')<>'' THEN 1 ELSE 0 END"}
@@ -1041,7 +1040,7 @@ def export_view(q: dict) -> bytes:
     where, binds = _where(q)
     cols = [("asin", "ASIN"), ("price", "Price"), ("availability", "Availability"), ("delivery", "Estimated Delivery"),
             ("listed", "Listed"), ("inventory", "Inventory"), ("sku", "SKU"), ("name", "Product Name"), ("link", "Source Link"),
-            ("dimensions", "Dimensions (in)"), ("source_price", "Source Price"), ("fee", "3PL Fee"), ("markup_pct", "Mark Up Percentage"),
+            ("source_price", "Source Price"), ("fee", "3PL Fee"), ("markup_pct", "Mark Up Percentage"),
             ("promo_pct", "PROMO PERCENTAGE"), ("promo_status", "Promo Status"), ("source", "Source"),
             ("listing_status", "Status"), ("variation", "VARIATION"), ("amazon_variation", "Amazon Variation"), ("spn", "SPN"), ("display_sku", "DISPLAY SKU"),
             ("upc", "UPC"), ("mpn", "MPN"), ("status", "Listing Status"),

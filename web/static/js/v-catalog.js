@@ -51,7 +51,6 @@ const COLS = [
   { k: "sku", l: "SKU", w: 120, t: "text" },
   { k: "name", l: "Product Name", w: 300, t: "text" },
   { k: "link", l: "Source Link", w: 220, t: "text" },
-  { k: "dimensions", l: "Dimensions (in)", w: 190, t: "text", tip: "Length × width × height in inches, read from the Amazon page by the scraper (empty when Amazon shows none). You can also type one." },
   { k: "source_price", l: "Source Price", w: 100, t: "money" },
   { k: "fee", l: "3PL Fee", w: 80, t: "money", calc: 1, tip: "=3 when the row has a Source Link (the fee is set on the Pricing tab)" },
   { k: "cost", l: "Source Price + 3PL Fee", w: 150, t: "money", calc: 1, tip: "=Source Price + 3PL Fee" },
@@ -84,9 +83,9 @@ const NO_FILTER = new Set(["title_check"]);
 const NO_DROPDOWN = new Set(["sku", "name", "link", "asin", "title", "title_check"]);       // identity columns can't be dropdowns
 const PRESETS = {
   "All columns": null,
-  "Daily work": ["img", "amz_img", "asin", "price", "availability", "delivery", "listed", "inventory", "sku", "name", "link", "dimensions", "source_price", "source",
+  "Daily work": ["img", "amz_img", "asin", "price", "availability", "delivery", "listed", "inventory", "sku", "name", "link", "source_price", "source",
     "listing_status", "variation", "spn", "status", "run_at", "manual_status"],
-  "Pricing": ["img", "amz_img", "asin", "sku", "name", "dimensions", "source_price", "fee", "cost", "markup_pct", "selling", "promo_pct", "promo_price",
+  "Pricing": ["img", "amz_img", "asin", "sku", "name", "source_price", "fee", "cost", "markup_pct", "selling", "promo_pct", "promo_price",
     "promo_status", "wayfair_price"],
   "Wayfair": ["img", "amz_img", "asin", "sku", "name", "listed", "inventory", "spn", "display_sku", "upc", "mpn", "promo_price", "wayfair_qty",
     "wayfair_price", "sold_total", "sold_2026", "sold_2025"],
@@ -96,7 +95,7 @@ const PRESETS = {
 // Colours: the conditional formatting of the MAXAYA LLC sheet (the colours are in app.css).
 // Every row rule colours from the left edge to Last Optimization Run (the sheet's grey Low Price stopped at SKU; here it runs as far as the others).
 // Single-cell rules follow below.
-const SHEET_AD = new Set(["img", "amz_img", "asin", "price", "availability", "delivery", "listed", "inventory", "sku", "name", "link", "dimensions", "source_price",
+const SHEET_AD = new Set(["img", "amz_img", "asin", "price", "availability", "delivery", "listed", "inventory", "sku", "name", "link", "source_price",
   "fee", "cost", "markup_pct", "selling", "promo_pct", "promo_price", "promo_status", "source", "listing_status", "variation", "amazon_variation", "spn",
   "display_sku", "upc", "mpn", "status", "run_at"]);
 const on = (st) => (r) => r.status === st && !!r.inventory;
@@ -190,7 +189,7 @@ function display(row, c) {
 const rawValue = (row, c) => (row._draft && c.k === "sku" ? row._sku || "" : row._draft && c.t === "bool" && row[c.k] == null ? "" : c.t === "bool" ? (row[c.k] ? "TRUE" : "FALSE") : row[c.k] == null ? "" : c.t === "pct" ? display(row, c) : String(row[c.k]));
 
 // ---- value picker (the checklist under a column's filter button)
-const PICK_KEYS = new Set(["sku", "asin", "name", "link", "dimensions", "source", "listing_status", "variation", "upc", "manual_status", "promo_status",
+const PICK_KEYS = new Set(["sku", "asin", "name", "link", "source", "listing_status", "variation", "upc", "manual_status", "promo_status",
   "spn", "display_sku", "mpn", "price", "availability", "delivery", "amazon_variation", "title"]);
 const pickable = (c) => PICK_KEYS.has(c.k) || (c.custom && c.ctype !== "number");
 // A picker filter is stored as `in:[ticked values]` or, when most values stay ticked, as the shorter `notin:[unticked values]`.
