@@ -485,7 +485,8 @@ function skeleton() {
     <div class="findbar hidden" id="findbar" role="search"><span class="fbin"><input id="findq" type="text" placeholder="Find in all rows" aria-label="Find in all rows" autocomplete="off" spellcheck="false"><span class="fbn" id="findn"></span></span>
       <button class="fbb" id="findPrev" title="Previous (Shift+Enter)" aria-label="Previous match">↑</button><button class="fbb" id="findNext" title="Next (Enter)" aria-label="Next match">↓</button><button class="fbb" id="findClose" title="Close (Esc)" aria-label="Close find">✕</button></div>
     <div class="scroller" id="scroller" tabindex="0" aria-label="Product sheet">
-      <div class="inner" id="inner"><div class="ghead" id="ghead"></div><div class="gbody" id="gbody"></div></div>
+      <div class="inner" id="inner"><div class="ghead" id="ghead"></div><div class="gbody" id="gbody"></div>
+        <div class="addrows" id="addrows">Add <input id="addN" type="number" min="1" max="${MAX_NEW_ROWS}" value="${esc(store.get("gt_add_rows", "100"))}" aria-label="How many rows to add"> more rows at the bottom <button type="button" class="btn small" id="addRowsBtn">Add</button></div></div>
     </div>
     <div class="statusbar"><span id="stLeft"></span><span id="stRight"></span></div>
     ${["categories", "listing_statuses", "manual_statuses"].map((n) => `<datalist id="dl_${n}">${(m[n] || []).map((x) => `<option value="${esc(x)}">`).join("")}</datalist>`).join("")}
@@ -767,6 +768,19 @@ function ensureBlankDraft() {
 function growTo(r) {                                     // make sure row r exists, adding blank new rows at the bottom
   while (S.ids.length <= r && S.drafts.length < MAX_NEW_ROWS) S.ids.push(newDraft().sku);
   el.body.style.height = S.ids.length * RH + "px";
+}
+function addRows(n) {                                    // "Add [N] more rows at the bottom", like Google Sheets
+  n = Math.floor(Number(n));
+  if (!(n >= 1)) return toast("Type how many rows to add (1 or more).", "bad");
+  const room = MAX_NEW_ROWS - S.drafts.length, k = Math.min(n, room);
+  if (k <= 0) return toast(`There are already ${fmt(MAX_NEW_ROWS)} new rows. Fill some in (they are added by themselves) before adding more.`, "bad");
+  store.set("gt_add_rows", String(n));
+  for (let i = 0; i < k; i++) newDraft();
+  S.ids = S.ids.filter((id) => !isDraft(id)).concat(S.drafts.map((d) => d.sku));
+  el.body.style.height = S.ids.length * RH + "px";
+  render();
+  statusLine();
+  toast(k < n ? `Added ${fmt(k)} rows (at most ${fmt(MAX_NEW_ROWS)} new rows at a time).` : `Added ${fmt(k)} row${k === 1 ? "" : "s"} at the bottom.`);
 }
 function persistDrafts() {
   const keep = S.drafts.filter((d) => !draftBlank(d)).map(({ sku, ...rest }) => rest);
@@ -1803,6 +1817,7 @@ function wire() {
   $("#findNext").onclick = () => runFind(1);
   $("#findPrev").onclick = () => runFind(-1);
   $("#findClose").onclick = () => closeFind();
+  $("#addN").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); addRows(e.target.value); } };
   // toolbar
   root.onclick = async (e) => {
     const t = e.target;
@@ -1811,6 +1826,7 @@ function wire() {
     if (t.closest("#redo")) return undo(true);
     if (t.closest("#refresh")) return loadView(false);
     if (t.closest("#newRows")) return goToNewRows();
+    if (t.closest("#addRowsBtn")) return addRows($("#addN").value);
     if (t.closest("#clearFilters")) return clearAllFilters();
     if (t.closest("#startWork")) return startWork();
     const wk = t.closest("[data-work]");
