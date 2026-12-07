@@ -28,9 +28,12 @@ export async function mount(el, params, ctx) {
       <div class="stat"><div class="v">${r.eta_hours != null ? r.eta_hours + " h" : "—"}</div><div class="l">time left</div></div></div>
       <p class="muted">Started ${esc(ago(r.started_at))} by ${esc(r.started_by || "?")}${r.finished_at ? ` · finished ${esc(ago(r.finished_at))}` : ""}</p>`;
     const agents = d.agents.length ? `<div class="tablewrap" style="margin-top:12px"><table style="min-width:640px"><thead><tr><th>Scraper PC</th><th>State</th><th class="num">Windows</th><th class="num">Done this run</th><th class="num">In hand</th><th class="num">CAPTCHAs</th><th>Seen</th></tr></thead><tbody>
-      ${d.agents.map((a) => `<tr><td>${esc(a.name)}</td><td><span class="dotstate ${esc(a.state)}"></span>${esc(a.state)}${a.message ? `<div class="muted">${esc(a.message)}</div>` : ""}</td><td class="num">${a.workers ?? "—"}</td><td class="num">${fmt(a.done_this_run)}</td><td class="num">${fmt(a.claimed_now)}</td><td class="num">${fmt(a.captchas)}</td><td>${a.online ? "now" : a.last_seen_ago + " s ago"}</td></tr>`).join("")}</tbody></table></div>` : `<p class="muted" style="margin-top:12px">No scraper PCs have connected yet.</p>`;
+      ${d.agents.map((a) => `<tr><td>${esc(a.name)}${a.host && a.host.toLowerCase() !== String(a.name).toLowerCase() ? `<div class="muted">${esc(a.host)}</div>` : ""}${a.shared_by?.length ? `<div style="color:var(--crit)">⚠️ ${a.shared_by.length} PCs share this scraper ID (${esc(a.shared_by.join(", "))}), so they show as one row. Copy the new scraper_app.py to them.</div>` : ""}</td><td><span class="dotstate ${esc(a.state)}"></span>${esc(a.state)}${a.message ? `<div class="muted">${esc(a.message)}</div>` : ""}</td><td class="num">${a.workers ?? "—"}</td><td class="num">${fmt(a.done_this_run)}</td><td class="num">${fmt(a.claimed_now)}</td><td class="num">${fmt(a.captchas)}</td><td>${a.online ? "now" : seenAgo(a.last_seen_ago)}</td></tr>`).join("")}</tbody></table></div>
+      ${d.hidden_agents ? `<p class="muted" style="margin-top:6px">${fmt(d.hidden_agents)} PC${d.hidden_agents === 1 ? "" : "s"} not seen for over a day ${d.hidden_agents === 1 ? "is" : "are"} hidden; ${d.hidden_agents === 1 ? "it shows" : "they show"} again when started.</p>` : ""}` : `<p class="muted" style="margin-top:12px">No scraper PCs have connected yet.</p>`;
     return head + agents;
   };
+
+  const seenAgo = (s) => (s < 120 ? `${s} s ago` : s < 7200 ? `${Math.round(s / 60)} min ago` : s < 172800 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} days ago`);
 
   const importInfo = (d) => {
     const i = d.last_import;

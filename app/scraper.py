@@ -93,7 +93,14 @@ def recheck(skus: list, user: str) -> dict:
     return {"ok": True, "queued": len(ok), "skipped_no_link": skipped, "joined_open_run": joined, "run_id": run_id}
 
 
-def _touch_agent(c, agent_id, name, state, workers=None, run_id=None, message=None, done=None, captchas=None, rate=None):
+# Which PCs reported under each scraper ID lately. Two PCs with the same ID (an older scraper whose folder, settings file
+# included, was copied to another PC) take turns writing one row; this lets the Scraper page say so.
+_SEEN_AS: dict[str, dict[str, float]] = {}
+SHOW_OFFLINE_FOR = 24 * 3600     # a PC that hasn't reported for a day leaves the Scraper page (it comes back when it starts)
+
+
+def _touch_agent(c, agent_id, name, state, workers=None, run_id=None, message=None, done=None, captchas=None, rate=None, host=None):
+    _SEEN_AS.setdefault(agent_id, {})[host or name] = time.time()
     c.execute("""INSERT INTO agents(id, name, state, workers, last_seen, run_id, done_session, captchas, rate, message)
         VALUES(?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(id) DO UPDATE SET name=excluded.name, state=excluded.state,
@@ -102,6 +109,8 @@ def _touch_agent(c, agent_id, name, state, workers=None, run_id=None, message=No
           captchas=COALESCE(excluded.captchas, agents.captchas), rate=COALESCE(excluded.rate, agents.rate),
           message=COALESCE(excluded.message, agents.message)""",
               (agent_id, name, state, workers, time.time(), run_id, done, captchas, rate, message))
+    if host:
+        c.execute("UPDATE agents SET host=? WHERE id=?", (str(host)[:80], agent_id))
 
 
 def agent_start(body: dict) -> dict:
@@ -123,7 +132,7 @@ def agent_start(body: dict) -> dict:
                 return {"action": "confirm", "message":
                         f"The last full run finished at {last['finished_at']} ({last['total']:,} products). Start a new full run?"}
             run_id, action = _create_run(c, name), "created"
-        _touch_agent(c, agent_id, name, "running", body.get("workers"), run_id, "Started")
+        _touch_agent(c, agent_id, name, "running", body.get("workers"), run_id, "Started", host=body.get("host"))
         total = c.execute("SELECT total FROM runs WHERE id=?", (run_id,)).fetchone()["total"]
         s = db.get_settings(c)
     return {"action": action, "run_id": run_id, "total": total, "zip_code": s["zip_code"],
@@ -228,14 +237,15 @@ def agent_release(body: dict) -> dict:
             c.execute("""UPDATE tasks SET state='pending', claimed_by=NULL, lease_until=NULL
                 WHERE run_id=? AND state='claimed' AND claimed_by=?""", (run_id, agent_id))
         _touch_agent(c, agent_id, body.get("name") or "PC", body.get("state") or "stopped", message=body.get("message"),
-                     done=body.get("done"), captchas=body.get("captchas"))
+                     done=body.get("done"), captchas=body.get("captchas"), host=body.get("host"))
     return {"ok": True}
 
 
 def agent_heartbeat(body: dict) -> dict:
     with tx() as c:
         _touch_agent(c, body["agent_id"], body.get("name") or "PC", body.get("state") or "running", body.get("workers"),
-                     body.get("run_id"), body.get("message"), body.get("done"), body.get("captchas"), body.get("rate"))
+                     body.get("run_id"), body.get("message"), body.get("done"), body.get("captchas"), body.get("rate"),
+                     host=body.get("host"))
     run = open_run()
     prog = {"run_id": run["id"], "total": run["total"], **run_counts(run["id"])} if run else None
     return {"ok": True, "progress": prog}
@@ -264,9 +274,14 @@ def dashboard() -> dict:
         run_info = {**dict(show), **counts, "rate_per_hour": rate, "first_result_at": first,
                     "eta_hours": round(left / rate, 1) if rate and show["state"] == "open" else None}
     now = time.time()
-    agents = []
-    for a in c.execute("SELECT * FROM agents ORDER BY name"):
+    agents, hidden = [], 0
+    for a in c.execute("SELECT * FROM agents ORDER BY name COLLATE NOCASE"):
+        if now - (a["last_seen"] or 0) > SHOW_OFFLINE_FOR:
+            hidden += 1
+            continue
         d = dict(a)
+        lately = sorted(k for k, t in _SEEN_AS.get(a["id"], {}).items() if now - t < 3 * OFFLINE_AFTER)
+        d["shared_by"] = lately if len(lately) > 1 else []
         d["online"] = now - (a["last_seen"] or 0) < OFFLINE_AFTER
         if not d["online"]:
             d["state"] = "offline"
@@ -277,11 +292,12 @@ def dashboard() -> dict:
             d["done_this_run"] = c.execute("SELECT COUNT(*) FROM tasks WHERE run_id=? AND claimed_by=? AND state='done'",
                                            (run["id"], a["id"])).fetchone()[0]
         agents.append(d)
+    agents.sort(key=lambda d: not d["online"])                  # the PCs running now first, then the ones that stopped
     totals = c.execute("""SELECT COUNT(*) total, SUM(CASE WHEN link LIKE '%amazon.%' THEN 1 ELSE 0 END) scrapable,
         SUM(CASE WHEN COALESCE(link,'')='' THEN 1 ELSE 0 END) no_link FROM products WHERE active=1""").fetchone()
     imp = c.execute("SELECT * FROM imports ORDER BY id DESC LIMIT 1").fetchone()
     runs = [dict(r) for r in c.execute("SELECT id, started_at, started_by, finished_at, total, state FROM runs ORDER BY id DESC LIMIT 8")]
-    return {"run": run_info, "agents": agents, "totals": dict(totals), "recent_runs": runs,
+    return {"run": run_info, "agents": agents, "hidden_agents": hidden, "totals": dict(totals), "recent_runs": runs,
             "last_import": ({"at": imp["at"], "filename": imp["filename"], **json.loads(imp["summary"])} if imp else None),
             "settings": db.get_settings(c), "server_time": now_str()}
 

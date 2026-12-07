@@ -70,10 +70,29 @@ def load_settings():
             s.update(json.loads(SETTINGS_FILE.read_text(encoding="utf-8")))
         except Exception:
             pass
-    if not s.get("agent_id"):
+    # The scraper ID belongs to this PC. A scraper folder copied from another PC brings that PC's settings file along; two
+    # PCs with the same ID would share one row on the Scraper page (and each other's products), so a new PC gets its own.
+    here = machine_id()
+    if not s.get("agent_id") or s.get("machine") != here:
+        if s.get("machine") and s.get("pc_name") and s["pc_name"] != socket.gethostname():
+            s["pc_name"] = socket.gethostname()        # the name came with the copied file: start from this PC's own name
         s["agent_id"] = "pc-" + uuid.uuid4().hex[:12]
+        s["machine"] = here
         save_settings(s)
     return s
+
+
+def machine_id():
+    """This PC's name plus its Windows installation id (or network card), the same every time it starts."""
+    guid = ""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography", 0,
+                            winreg.KEY_READ | getattr(winreg, "KEY_WOW64_64KEY", 0)) as k:
+            guid = str(winreg.QueryValueEx(k, "MachineGuid")[0])
+    except Exception:
+        guid = f"{uuid.getnode():012x}"
+    return f"{socket.gethostname()}|{guid}"
 
 
 def save_settings(s):
@@ -394,7 +413,7 @@ class Engine:
         return await asyncio.to_thread(http_post, self.s["server"], path, body, timeout, self.s.get("scraper_key", ""))
 
     def base(self):
-        return {"agent_id": self.s["agent_id"], "name": self.s["pc_name"]}
+        return {"agent_id": self.s["agent_id"], "name": self.s["pc_name"], "host": socket.gethostname()}
 
     # -- thread entry --
     def _thread_main(self, confirm_new):

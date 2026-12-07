@@ -204,6 +204,8 @@ def init() -> None:
         if "kind" not in _columns(c, "runs"):
             c.execute("ALTER TABLE runs ADD COLUMN kind TEXT")                 # NULL = a full run, "recheck" = only the rows someone asked to check again
         c.execute("CREATE INDEX IF NOT EXISTS ix_activity_at ON activity(at)")
+        if "host" not in _columns(c, "agents"):
+            c.execute("ALTER TABLE agents ADD COLUMN host TEXT")                # the scraper PC's Windows computer name
         if "title" not in _columns(c, "history"):
             c.execute("ALTER TABLE history ADD COLUMN title TEXT")
         for stmt in INDEXES:
