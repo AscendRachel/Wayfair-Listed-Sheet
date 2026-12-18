@@ -20,7 +20,7 @@ export async function mount(el) {
 
   const draw = () => {
     const c = info.config;
-    el.innerHTML = `<div class="section-head"><div><h2>Sold counts</h2><p>Replaces the IMPORTRANGE + COUNTIF formulas in PRODUCT SOLD 2025 and 2026. For each product the app counts how many cells in the tracker equal its SKU, then TOTAL PRODUCT SOLD adds the two years.</p></div></div>
+    el.innerHTML = `<div class="section-head"><div><h2>Sold counts</h2><p>Replaces the IMPORTRANGE + COUNTIF formulas in PRODUCT SOLD 2025 and 2026. For each product the app counts how many cells in the tracker equal its SPN (or its SKU), then TOTAL PRODUCT SOLD adds the two years.</p></div></div>
       <div class="card"><h3>Tracker sheets</h3>
         <p class="muted">Paste the Google Sheets link of each tracker. Each sheet must be shared as <b>Anyone with the link can view</b> (Share → General access) so the app can read it without signing in to Google. Link to the tab you want (the address ends in <span class="mono">gid=…</span>).</p>
         ${YEARS.map((y) => `<div class="formgrid" style="margin:12px 0;grid-template-columns:90px 1fr 140px"><div style="padding-top:26px"><b>${y}</b></div>

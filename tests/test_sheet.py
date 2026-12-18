@@ -330,7 +330,7 @@ def test_sold_counts_work_like_countif_over_a_range(loaded, monkeypatch):
     # a sheet with none of the catalog's SKUs, or nothing in range, changes nothing
     pages["https://docs.google.com/spreadsheets/d/AAA/edit?gid=1"] = [["", ""], ["", ""], ["", ""], ["zzz", "yyy"]]
     st = loaded.post("/api/sold/sync", json={"years": ["2025"]}).json()["status"]
-    assert "None of your SKUs" in st["years"]["2025"]["error"] and p("SKU-1")["sold_2025"] == 2
+    assert "None of your SPNs or SKUs" in st["years"]["2025"]["error"] and p("SKU-1")["sold_2025"] == 2
     pages["https://docs.google.com/spreadsheets/d/AAA/edit?gid=1"] = [["only a header"]]
     assert "Nothing found" in loaded.post("/api/sold/sync", json={"years": ["2025"]}).json()["status"]["years"]["2025"]["error"]
     # uploading a file instead of a link
@@ -338,6 +338,19 @@ def test_sold_counts_work_like_countif_over_a_range(loaded, monkeypatch):
     assert r.status_code == 200, r.text
     assert loaded.get("/api/products/SKU-2").json()["product"]["sold_2025"] == 2       # the 2025 range starts at row 4, so only the last two lines count
     assert loaded.post("/api/sold/config", json={"2025": {"url": "https://evil.example.com/x"}}).status_code == 400
+
+
+def test_sold_counts_find_products_by_their_spn(loaded, monkeypatch):
+    """The Wayfair tracker lists SPNs, not the catalog's SKUs."""
+    from app import db, sold
+    db.conn().execute("UPDATE products SET spn='CTRC-MCE00491' WHERE sku='SKU-1'")
+    tracker = [[""], ["June", "July"], ["10", "57"], ["CTRC-MCE00491", "ctrc-mce00491"], ["SKU-2", "CTRC-MCE00491"]]
+    monkeypatch.setattr(sold, "fetch_rows", lambda url: tracker)
+    loaded.post("/api/sold/config", json={"2026": {"url": "https://docs.google.com/spreadsheets/d/CCC/edit?gid=3", "range": "A4:G"}})
+    st = loaded.post("/api/sold/sync", json={"years": ["2026"]}).json()["status"]
+    assert st["ok"] and st["years"]["2026"]["matched"] == 2
+    p = lambda s: loaded.get(f"/api/products/{s}").json()["product"]["sold_2026"]
+    assert (p("SKU-1"), p("SKU-2"), p("SKU-3")) == (3, 1, 0)                 # by SPN; SKU-2 has no SPN, so by its SKU
 
 
 def test_delete_and_restore_products(loaded):

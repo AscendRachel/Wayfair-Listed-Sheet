@@ -2,6 +2,8 @@
 
 In the Google Sheet, PRODUCT SOLD 2025 / 2026 are `COUNTIF(IMPORTRANGE(tracker, "Product sold tracker!A4:L"), "=" & SKU)`:
 the number of cells in the tracker's range that equal the product's SKU (case ignored). That is what is done here.
+The Wayfair tracker lists SPNs (CTRC-MCE00491), not the catalog's SKUs, so a product is counted by its SPN, plus by its
+SKU when that is different (a product without an SPN is still found by its SKU).
 Each year has a link to its tracker sheet and a range. The sheet must be shared as "Anyone with the link can view" so
 the server can read it without a Google login; otherwise download the tab as CSV/XLSX and upload it instead.
 TOTAL PRODUCT SOLD stays 2025 + 2026 (it is calculated, not stored).
@@ -179,12 +181,13 @@ def sync(user: str, years: list[str] | None = None, files: dict | None = None) -
     with tx() as c:
         for y, (counts, used, source) in pulled.items():
             col = f"sold_{y}"
-            rows = c.execute(f"SELECT sku, {col} AS old FROM products").fetchall()
-            new = {r["sku"]: counts.get(r["sku"].strip().lower(), 0) for r in rows}
+            rows = c.execute(f"SELECT sku, spn, {col} AS old FROM products").fetchall()
+            new = {r["sku"]: sum(counts.get(k, 0) for k in {r["sku"].strip().lower(), (r["spn"] or "").strip().lower()} if k)
+                   for r in rows}
             matched = sum(1 for v in new.values() if v)
             had = sum(1 for r in rows if (r["old"] or 0) > 0)
             if not matched and had:
-                results[y] = {"error": f"None of your SKUs were found in the {y} sheet, so nothing was changed. Wrong tab or range?"}
+                results[y] = {"error": f"None of your SPNs or SKUs were found in the {y} sheet, so nothing was changed. Wrong tab or range?"}
                 continue
             old = {r["sku"]: r["old"] or 0 for r in rows}
             changes = [(v, sku) for sku, v in new.items() if v != old[sku]]
