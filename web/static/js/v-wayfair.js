@@ -11,7 +11,7 @@ export async function mount(el, params, ctx) {
   let preview = null, file = null, clear = true, job = null, watching = false, media = null;
 
   const draw = () => {
-    el.innerHTML = `<div class="section-head"><div><h2>Wayfair sync</h2><p>Upload the Wayfair price file (SupplierPartNumber, Status, skus, CurrentBaseCost). Products are matched by SKU and get their <b>IMPORTED PRICE</b>. <b>IMPORTED INVENTORY</b> comes from the <a href="#inventory">Inventory Data</a> upload.</p></div>
+    el.innerHTML = `<div class="section-head"><div><h2>Wayfair sync</h2><p>Upload the Wayfair price file (SupplierPartNumber, Status, skus, CurrentBaseCost). Each row's <b>SupplierPartNumber</b> is matched to the catalog's <b>SPN</b>, and that product gets its <b>IMPORTED PRICE</b>. <b>IMPORTED INVENTORY</b> comes from the <a href="#inventory">Inventory Data</a> upload.</p></div>
       <div class="btnrow"><button class="btn" id="fixes" ${c["mz-price"] ? "" : "disabled"}>Export ${fmt(c["mz-price"] || 0)} price fixes (CSV)</button></div></div>
       <div class="qgrid" style="margin-bottom:16px">${["mz-missing", "mz-stock-off", "mz-zero-on", "mz-price"].map((k) => `<button class="qcard ${c[k] ? "warn" : "zero"}" data-queue="${k}"><span class="qn">${fmt(c[k] || 0)}</span><span class="ql">${esc(ctx.meta.queues[k].label)}</span></button>`).join("")}</div>
       ${admin ? `<div class="card"><h3>Upload a download</h3><p class="muted">The Wayfair price file, CSV or Excel. It sets only the imported price. Nothing changes until you review the preview and click Apply.</p>
@@ -52,7 +52,7 @@ export async function mount(el, params, ctx) {
 
   // The column pickers: which column holds the SKU and which the price.
   const mapForm = (p) => `<div class="formgrid">
-    ${["sku", "price"].map((k) => `<label class="field"><span>${{ sku: "SKU column", price: "Price column" }[k]}</span>
+    ${["spn", "price"].map((k) => `<label class="field"><span>${{ spn: "Supplier Part Number (SPN) column", price: "Price column" }[k]}</span>
       <select data-map="${k}"><option value="-1">— none —</option>${p.headers.map((h, i) => `<option value="${i}" ${p.mapping[k] === i ? "selected" : ""}>${esc(h)}</option>`).join("")}</select></label>`).join("")}</div>`;
 
   const drawPreview = () => {
@@ -63,12 +63,14 @@ export async function mount(el, params, ctx) {
       return;
     }
     $("#pv").innerHTML = `<div class="card" style="margin-top:16px"><h3>Preview: ${esc(p.filename)}</h3>
-      <div class="stats"><div class="stat"><div class="v">${fmt(p.rows)}</div><div class="l">rows in file</div></div><div class="stat"><div class="v">${fmt(p.matched)}</div><div class="l">matched to catalog</div></div>
+      <div class="stats"><div class="stat"><div class="v">${fmt(p.rows)}</div><div class="l">rows in file</div></div><div class="stat"><div class="v">${fmt(p.matched)}</div><div class="l">products matched by SPN</div></div>
         <div class="stat"><div class="v">${fmt(p.price_changes)}</div><div class="l">price changes</div></div>
         <div class="stat"><div class="v">${fmt(p.not_in_catalog)}</div><div class="l">not in catalog</div></div><div class="stat"><div class="v">${fmt(p.missing_listed)}</div><div class="l">listed but not in file</div></div></div>
+      ${p.catalog_without_spn ? `<div class="banner"><b>${fmt(p.catalog_without_spn)} catalog products have no SPN</b>, so this file can't give them a price. Fill in their SPN (the <a href="#catalog?queue=dq-spn">Missing SPN</a> list) and upload again.</div>` : ""}
+      ${p.not_in_catalog ? `<details style="margin:6px 0"><summary class="muted" style="cursor:pointer">SPNs in the file that aren't in the catalog (${fmt(p.not_in_catalog)})</summary><p class="mono hint">${p.not_in_catalog_sample.map(esc).join(", ")}${p.not_in_catalog > p.not_in_catalog_sample.length ? " …" : ""}</p></details>` : ""}
       <details style="margin:6px 0 10px"><summary class="muted" style="cursor:pointer">Columns used (change if something looks wrong)</summary>${mapForm(p)}
         <div class="btnrow" style="margin-top:10px"><button class="btn small" id="remap">Re-check with these columns</button></div></details>
-      ${p.changes.length ? `<div class="tablewrap" style="max-height:260px"><table><thead><tr><th>SKU</th><th>Product</th><th class="num">Imported price</th></tr></thead><tbody>${p.changes.map((x) => `<tr><td class="mono">${esc(x.sku)}</td><td class="name"><div class="t">${esc(x.name)}</div></td><td class="num">${money(x.old_price)} → <b>${money(x.new_price)}</b></td></tr>`).join("")}</tbody></table></div><p class="hint">Showing the first ${p.changes.length} changes.</p>` : ""}
+      ${p.changes.length ? `<div class="tablewrap" style="max-height:260px"><table><thead><tr><th>SPN</th><th>SKU</th><th>Product</th><th class="num">Imported price</th></tr></thead><tbody>${p.changes.map((x) => `<tr><td class="mono">${esc(x.spn || "")}</td><td class="mono">${esc(x.sku)}</td><td class="name"><div class="t">${esc(x.name)}</div></td><td class="num">${money(x.old_price)} → <b>${money(x.new_price)}</b></td></tr>`).join("")}</tbody></table></div><p class="hint">Showing the first ${p.changes.length} changes.</p>` : ""}
       <label class="check" style="margin-top:10px"><input type="checkbox" id="clear" ${clear ? "checked" : ""}> Clear the imported price of the <b>${fmt(p.will_clear)}</b> products that have one but aren't in this file</label>
       <div class="btnrow end"><button class="btn" id="cancel">Cancel</button><button class="btn primary" id="apply">Apply to ${fmt(p.matched)} products</button></div></div>`;
   };

@@ -321,10 +321,10 @@ def start_job(filename: str, data: bytes, user: str) -> dict:
 
 # ------------------------------------------------------------------ Wayfair "Download Listing"
 # "Upload a download" is the Wayfair price file (SupplierPartNumber, Status, skus, CurrentBaseCost): it sets only IMPORTED
-# PRICE. IMPORTED INVENTORY comes from the Inventory Data upload (the All Inventory Export).
+# PRICE, matching each row's SupplierPartNumber to the catalog's SPN. IMPORTED INVENTORY comes from the Inventory Data
+# upload (the All Inventory Export).
 MZ_FIELDS = {
-    "sku": ["sku", "skus", "sellersku", "merchantsku", "vendorsku", "partnersku", "productsku", "offersku", "yoursku", "shopsku",
-            "wayfairsku"],
+    "spn": ["supplierpartnumber", "spn", "partnumber", "supplierpartno", "suppliersku", "vendorpartnumber"],
     "price": ["currentbasecost", "basecost", "price", "sellingprice", "saleprice", "listprice", "yourprice", "offerprice",
               "unitprice", "currentprice", "retailprice", "cost"],
 }
@@ -344,7 +344,7 @@ def mz_detect(header: list[str]) -> dict[str, int]:
                 break
         if field not in found:                            # then "contains"
             for i, h in enumerate(norm):
-                if i in found.values() or (field == "sku" and "number" in h):
+                if i in found.values():
                     continue
                 if any(n in h for n in names):
                     found[field] = i
@@ -374,7 +374,8 @@ def mz_read(filename: str, data: bytes, note=None):
     rows = [r for r in rows if any(str(c).strip() for c in r)]
     if not rows:
         raise ValueError("The file is empty.")
-    hi = next((i for i, r in enumerate(rows[:15]) if any("sku" in _norm(c) for c in r)), 0)   # first row naming a SKU column
+    hi = next((i for i, r in enumerate(rows[:15])                    # the first row naming a SKU or part number column
+               if any("sku" in _norm(c) or "partnumber" in _norm(c) or _norm(c) == "spn" for c in r)), 0)
     return rows[hi], rows[hi + 1:]
 
 
@@ -385,10 +386,10 @@ def mz_preview(filename: str, data: bytes, mapping: dict | None = None, progress
     cols = mz_detect(header)
     if mapping:
         cols = {k: int(v) for k, v in mapping.items() if k in MZ_FIELDS and str(v).lstrip("-").isdigit() and int(v) >= 0}
-    missing = [k for k in ("sku", "price") if k not in cols]
+    missing = [k for k in ("spn", "price") if k not in cols]
     base = {"headers": header, "mapping": cols, "filename": filename}
     if missing:
-        labels = {"sku": "SKU", "price": "Price"}
+        labels = {"spn": "Supplier Part Number (SPN)", "price": "Price"}
         return {**base, "ok": False, "error": "Couldn't find the " + " and ".join(labels[m] for m in missing) + " column. Pick it below."}
 
     def g(r, k):
@@ -399,32 +400,41 @@ def mz_preview(filename: str, data: bytes, mapping: dict | None = None, progress
     for n, r in enumerate(rows, start=1):
         if n % 2000 == 0:
             note("Reading the rows", n, len(rows))
-        sku = g(r, "sku")
-        if not sku:
+        spn = g(r, "spn")
+        if not spn:
             blank += 1
             continue
-        key = sku.lower()
+        key = spn.lower()
         if key in parsed:
             dup += 1
             continue
-        parsed[key] = {"sku": sku, "price": to_float(g(r, "price"))}
+        parsed[key] = {"spn": spn, "price": to_float(g(r, "price"))}
     note("Comparing with the catalog", 0, len(parsed))
-    prods = {r["sku"].lower(): r for r in conn().execute("SELECT sku, name, listed, wayfair_price FROM products WHERE active=1")}
-    matched = [k for k in parsed if k in prods]
-    changes, price_changes = [], 0
+    prods = conn().execute("SELECT sku, spn, name, listed, wayfair_price FROM products WHERE active=1").fetchall()
+    by_spn: dict[str, list] = {}
+    for p in prods:
+        if (p["spn"] or "").strip():
+            by_spn.setdefault(p["spn"].strip().lower(), []).append(p)
+    matched = [k for k in parsed if k in by_spn]
+    changes, price_changes, products_matched = [], 0, 0
     for k in matched:
-        p, m = prods[k], parsed[k]
-        pc = m["price"] is not None and (p["wayfair_price"] is None or abs((p["wayfair_price"] or 0) - m["price"]) > 0.001)
-        price_changes += pc
-        if pc and len(changes) < 60:
-            changes.append({"sku": p["sku"], "name": p["name"], "old_price": p["wayfair_price"], "new_price": m["price"]})
-    not_in_catalog = [parsed[k]["sku"] for k in parsed if k not in prods]
-    missing_listed = [p["sku"] for k, p in prods.items() if k not in parsed and p["listed"]]
-    will_clear = sum(1 for k, p in prods.items() if k not in parsed and p["wayfair_price"] is not None)
+        m = parsed[k]
+        for p in by_spn[k]:                                      # two products with one SPN both get its price
+            products_matched += 1
+            pc = m["price"] is not None and (p["wayfair_price"] is None or abs((p["wayfair_price"] or 0) - m["price"]) > 0.001)
+            price_changes += pc
+            if pc and len(changes) < 60:
+                changes.append({"sku": p["sku"], "spn": p["spn"], "name": p["name"], "old_price": p["wayfair_price"], "new_price": m["price"]})
+    not_in_catalog = [parsed[k]["spn"] for k in parsed if k not in by_spn]
+    outside = [p for p in prods if (p["spn"] or "").strip().lower() not in parsed]
+    missing_listed = [p["sku"] for p in outside if p["listed"]]
+    will_clear = sum(1 for p in outside if p["wayfair_price"] is not None)
+    no_spn = sum(1 for p in prods if not (p["spn"] or "").strip())
     token = secrets.token_hex(12)
     MZ_PENDING.clear()   # only the latest preview is kept
     MZ_PENDING[token] = {"filename": filename, "rows": parsed, "at": time.time(), "matched": len(matched)}
-    return {**base, "ok": True, "token": token, "rows": len(parsed), "matched": len(matched), "will_clear": will_clear,
+    return {**base, "ok": True, "token": token, "rows": len(parsed), "matched": products_matched, "will_clear": will_clear,
+            "catalog_without_spn": no_spn,
             "price_changes": price_changes, "duplicates": dup, "blank_sku": blank,
             "not_in_catalog": len(not_in_catalog), "not_in_catalog_sample": not_in_catalog[:40],
             "missing_listed": len(missing_listed), "missing_listed_sample": missing_listed[:40], "changes": changes}
@@ -435,8 +445,8 @@ def _mz_pending(token: str) -> dict:
     if not pending or time.time() - pending["at"] > 3600:
         raise ValueError("This preview has expired. Upload the file again.")
     if not pending["matched"]:
-        raise ValueError("None of the rows in this file match a product SKU, so nothing was changed. "
-                         "Check that you picked the right file and the right SKU column.")
+        raise ValueError("None of the rows in this file match a product's SPN, so nothing was changed. "
+                         "Check that you picked the right file and the Supplier Part Number column.")
     return pending
 
 
@@ -448,11 +458,11 @@ def mz_apply(token: str, clear_missing: bool, user: str, progress=None) -> dict:
     updated = cleared = 0
     versions.take_if_edited("Before the Wayfair price import", user)
     with tx() as c:
-        products = c.execute("SELECT sku FROM products WHERE active=1").fetchall()
+        products = c.execute("SELECT sku, spn FROM products WHERE active=1").fetchall()
         for n, p in enumerate(products, start=1):
             if n % 400 == 0:
                 note("Saving the products", n, len(products))
-            m = rows.get(p["sku"].lower())
+            m = rows.get((p["spn"] or "").strip().lower()) if (p["spn"] or "").strip() else None
             if m:
                 c.execute("UPDATE products SET wayfair_price=?, wayfair_updated_at=? WHERE sku=?", (m["price"], now, p["sku"]))
                 updated += 1

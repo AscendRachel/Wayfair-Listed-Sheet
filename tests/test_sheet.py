@@ -216,9 +216,9 @@ def test_sku_rename_follows_history_and_undoes(loaded):
 def test_the_wayfair_price_upload_sets_only_the_imported_price(loaded):
     db.conn().execute("UPDATE products SET wayfair_qty=7, images='[\"https://cdn.example.com/a.jpg\"]' WHERE sku='SKU-1'")
     _give_sku_number()
-    f = b"SupplierPartNumber,Status,skus,CurrentBaseCost,Image 1,Quantity\nMAX-1,Active,SKU-1,30,https://x.test/1.png,99\n"
+    f = b"SupplierPartNumber,Status,skus,CurrentBaseCost,Image 1,Quantity\nMAX-0001-WF,Active,W1,30,https://x.test/1.png,99\n"
     pv = loaded.post("/api/wayfair/preview", content=f, headers={"X-Filename": "dl.csv"}).json()
-    assert pv["ok"] and set(pv["mapping"]) == {"sku", "price"}
+    assert pv["ok"] and set(pv["mapping"]) == {"spn", "price"}
     loaded.post("/api/wayfair/apply", json={"token": pv["token"], "clear_missing": False})
     x = row(loaded, "SKU-1")
     assert x["wayfair_price"] == 30 and x["wayfair_qty"] == 7                          # quantity, images and number untouched
@@ -229,9 +229,9 @@ def test_the_wayfair_price_upload_sets_only_the_imported_price(loaded):
     loaded.post("/api/wayfair/apply", json={"token": pv["token"], "clear_missing": True})
     assert row(loaded, "SKU-2")["wayfair_price"] is None and row(loaded, "SKU-2")["wayfair_qty"] == 2
     # the columns can be picked by hand
-    f2 = b"SKU,Amount\nSKU-1,31\n"
+    f2 = b"Code,Amount\nMAX-0001-WF,31\n"
     assert not loaded.post("/api/wayfair/preview", content=f2, headers={"X-Filename": "m.csv"}).json()["ok"]
-    pv = loaded.post("/api/wayfair/preview", content=f2, headers={"X-Filename": "m.csv", "X-Mapping": '{"sku":0,"price":1}'}).json()
+    pv = loaded.post("/api/wayfair/preview", content=f2, headers={"X-Filename": "m.csv", "X-Mapping": '{"spn":0,"price":1}'}).json()
     assert pv["ok"] and pv["matched"] == 1 and pv["price_changes"] == 1
 
 
@@ -435,7 +435,7 @@ def test_wayfair_columns_are_locked_to_the_import(loaded):
     assert r["changed"] == 0 and r["error_count"] == 1
     assert row(loaded, "SKU-1")["wayfair_sku_number"] == "430503183213510657"
     # the imports themselves still write them
-    csv = b"SKU,Price\nSKU-1,31\n"
+    csv = b"SupplierPartNumber,Price\nMAX-0001-WF,31\n"
     pv = loaded.post("/api/wayfair/preview", content=csv, headers={"X-Filename": "m.csv"}).json()
     assert loaded.post("/api/wayfair/apply", json={"token": pv["token"], "clear_missing": False}).status_code == 200
     assert row(loaded, "SKU-1")["wayfair_price"] == 31
@@ -492,7 +492,7 @@ def test_admin_chooses_who_can_edit_each_column(loaded):
     assert any(a["action"] == "protected a column" for a in loaded.get("/api/activity").json()["items"])
     # imports are never blocked by protection
     loaded.post("/api/locks", json={"col": "wayfair_price", "mode": "nobody"})
-    pv = loaded.post("/api/wayfair/preview", content=b"SKU,Price\nSKU-1,31\n", headers={"X-Filename": "m.csv"}).json()
+    pv = loaded.post("/api/wayfair/preview", content=b"SupplierPartNumber,Price\nMAX-0001-WF,31\n", headers={"X-Filename": "m.csv"}).json()
     assert loaded.post("/api/wayfair/apply", json={"token": pv["token"], "clear_missing": False}).status_code == 200
     assert row(loaded, "SKU-1")["wayfair_price"] == 31
 
@@ -581,7 +581,7 @@ def _wait_wayfair_job(c):
 
 
 def test_the_wayfair_import_runs_in_the_background_with_progress(loaded):
-    data = b"skus,CurrentBaseCost\nSKU-1,31\nSKU-2,9\nNOPE,1\n"
+    data = b"SupplierPartNumber,CurrentBaseCost\nMAX-0001-WF,31\nMAX-0002-WF,9\nNOPE,1\n"
     started = loaded.post("/api/wayfair/preview/start", content=data, headers={"X-Filename": "m.csv"}).json()
     assert started["state"] == "running" and started["kind"] == "preview" and started["filename"] == "m.csv"
     job = _wait_wayfair_job(loaded)
