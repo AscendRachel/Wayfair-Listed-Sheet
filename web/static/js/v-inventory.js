@@ -37,7 +37,7 @@ export async function mount(el, params, ctx) {
     const i = data?.info, c = data?.counts || {};
     return `<div class="section-head"><div><h2>Inventory Data</h2><p>The Wayfair <b>All Inventory Export</b>, one row per product per warehouse. Like column M of the INVENTORY DATA sheet, each product's warehouses must have the same <b>Retail Price</b>
         and agreeing <b>In Stock</b> (0 must be 0 everywhere; above 0 can differ as long as every warehouse has stock). A <b>⚠️ MISMATCH</b> is what to correct on the marketplace.
-        Uploading also fills the catalog's IMPORTED INVENTORY and IMPORTED PRICE from each product's first warehouse row.${i ? ` <span class="hint">Current file: ${esc(i.filename)}, uploaded by ${esc(i.user)} ${esc(ago(i.at))}.</span>` : ""}</p></div>
+        Uploading also fills the catalog's IMPORTED INVENTORY from each product's first warehouse row (IMPORTED PRICE comes from the Wayfair price file on the <a href="#wayfair">Wayfair</a> page).${i ? ` <span class="hint">Current file: ${esc(i.filename)}, uploaded by ${esc(i.user)} ${esc(ago(i.at))}.</span>` : ""}</p></div>
       <div class="btnrow">${admin ? `<label class="btn primary" style="cursor:pointer">⬆ Upload inventory export<input type="file" id="ifile" accept=".csv,.tsv,.txt,.xlsx,.xlsm" hidden></label>` : ""}
         <button class="btn" id="exp" ${c.mismatch ? "" : "disabled"}>Export ${fmt(c.mismatch || 0)} mismatches (CSV)</button></div></div>
       <div id="ibusy"></div>
@@ -163,7 +163,7 @@ export async function mount(el, params, ctx) {
       $("#ibusy").innerHTML = `<div class="banner" style="margin-bottom:12px"><b>Reading ${esc(file.name)}…</b></div>`;
       try {
         const r = await api("/api/inventory/import", await file.arrayBuffer(), { headers: { "X-Filename": encodeURIComponent(file.name) } });
-        toast(`Imported ${fmt(r.products)} products (${fmt(r.rows)} warehouse rows): ${fmt(r.mismatch)} mismatched. ${fmt(r.catalog_filled)} catalog products got their imported inventory and price.`);
+        toast(`Imported ${fmt(r.products)} products (${fmt(r.rows)} warehouse rows): ${fmt(r.mismatch)} mismatched. ${fmt(r.catalog_filled)} catalog products got their imported inventory.`);
         ctx.refreshCounts?.();
         await load();
       } catch (err) {

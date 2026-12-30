@@ -320,35 +320,15 @@ def start_job(filename: str, data: bytes, user: str) -> dict:
     return _LIST.start({"filename": filename, "user": user}, lambda progress: import_products(filename, data, user, progress))
 
 # ------------------------------------------------------------------ Wayfair "Download Listing"
+# "Upload a download" is the Wayfair price file (SupplierPartNumber, Status, skus, CurrentBaseCost): it sets only IMPORTED
+# PRICE. IMPORTED INVENTORY comes from the Inventory Data upload (the All Inventory Export).
 MZ_FIELDS = {
-    "sku": ["sku", "sellersku", "merchantsku", "vendorsku", "partnersku", "productsku", "offersku", "yoursku", "shopsku"],
-    "sku_number": ["skunumber", "wayfairskunumber", "wayfairsku", "skuno", "skunum", "itemnumber", "wayfairitemnumber",
-                   "productid", "listingid", "itemid", "skuid"],
-    "price": ["price", "sellingprice", "saleprice", "listprice", "yourprice", "offerprice", "unitprice", "currentprice",
-              "retailprice"],
-    "qty": ["qty", "quantity", "inventory", "stock", "availablequantity", "quantityavailable", "availableqty",
-            "onhand", "stockquantity", "inventoryquantity"],
+    "sku": ["sku", "skus", "sellersku", "merchantsku", "vendorsku", "partnersku", "productsku", "offersku", "yoursku", "shopsku",
+            "wayfairsku"],
+    "price": ["currentbasecost", "basecost", "price", "sellingprice", "saleprice", "listprice", "yourprice", "offerprice",
+              "unitprice", "currentprice", "retailprice", "cost"],
 }
 MZ_PENDING: dict[str, dict] = {}   # token -> parsed upload waiting for "Apply"
-
-# Product image columns: any header naming an image/photo/picture/thumbnail (one column per image, or one column
-# holding several links). Links are split on spaces, commas, semicolons and pipes.
-IMG_WORDS = ("image", "img", "photo", "picture", "thumbnail")
-IMG_SKIP = ("count", "alt", "status", "valid", "error", "note", "type", "size", "width", "height", "quality", "required")
-URL_SPLIT = re.compile(r"[\s,;|]+")
-
-
-def parse_images(row, idxs) -> list[str]:
-    urls: list[str] = []
-    for i in idxs:
-        if i < len(row):
-            for tok in URL_SPLIT.split(str(row[i]).strip()):
-                if tok.startswith("//"):
-                    tok = "https:" + tok
-                if re.match(r"https?://", tok, re.I) and tok not in urls:
-                    urls.append(tok)
-    return urls[:20]
-
 
 def _norm(h) -> str:
     return re.sub(r"[^a-z0-9]", "", str(h or "").lower())
@@ -369,11 +349,6 @@ def mz_detect(header: list[str]) -> dict[str, int]:
                 if any(n in h for n in names):
                     found[field] = i
                     break
-    used = set(v for v in found.values() if isinstance(v, int))
-    imgs = [i for i, h in enumerate(norm) if i not in used and any(w in h for w in IMG_WORDS)
-            and not any(s in h for s in IMG_SKIP)]
-    if imgs:
-        found["images"] = imgs
     return found
 
 
@@ -404,28 +379,23 @@ def mz_read(filename: str, data: bytes, note=None):
 
 
 def mz_preview(filename: str, data: bytes, mapping: dict | None = None, progress=None) -> dict:
+    """The price file, read and compared with the catalog. Only IMPORTED PRICE changes when it is applied."""
     note = progress or (lambda *a: None)
     header, rows = mz_read(filename, data, note)
     cols = mz_detect(header)
     if mapping:
-        cols = {k: int(v) for k, v in mapping.items() if k != "images" and str(v).lstrip("-").isdigit() and int(v) >= 0}
-        imgs = mapping.get("images")
-        imgs = imgs if isinstance(imgs, list) else [x for x in str(imgs or "").split(",") if x.strip()]
-        imgs = [int(x) for x in imgs if str(x).strip().lstrip("-").isdigit() and int(x) >= 0]
-        if imgs:
-            cols["images"] = imgs
-    img_cols = cols.get("images") or []
-    missing = [k for k in ("sku", "price", "qty") if k not in cols]
+        cols = {k: int(v) for k, v in mapping.items() if k in MZ_FIELDS and str(v).lstrip("-").isdigit() and int(v) >= 0}
+    missing = [k for k in ("sku", "price") if k not in cols]
     base = {"headers": header, "mapping": cols, "filename": filename}
     if missing:
-        labels = {"sku": "SKU", "price": "Price", "qty": "Quantity"}
-        return {**base, "ok": False, "error": "Couldn't find the " + ", ".join(labels[m] for m in missing) + " column. Pick it below."}
+        labels = {"sku": "SKU", "price": "Price"}
+        return {**base, "ok": False, "error": "Couldn't find the " + " and ".join(labels[m] for m in missing) + " column. Pick it below."}
 
     def g(r, k):
         i = cols.get(k)
         return str(r[i]).strip() if i is not None and i < len(r) else ""
 
-    parsed, dup, blank, rounded, rounded_skus = {}, 0, 0, 0, []
+    parsed, dup, blank = {}, 0, 0
     for n, r in enumerate(rows, start=1):
         if n % 2000 == 0:
             note("Reading the rows", n, len(rows))
@@ -437,55 +407,27 @@ def mz_preview(filename: str, data: bytes, mapping: dict | None = None, progress
         if key in parsed:
             dup += 1
             continue
-        num = g(r, "sku_number")
-        if re.search(r"[eE]\+?\d+$", num) or re.fullmatch(r"\d+\.0+", num):
-            rounded += 1          # Excel turned a long number into 4.36E+17 and lost the digits: never store it
-            rounded_skus.append(key)
-            num = ""              # blank = keep whatever number the catalog already has
-        qty = to_float(g(r, "qty"))
-        parsed[key] = {"sku": sku, "sku_number": num, "price": to_float(g(r, "price")),
-                       "qty": int(qty) if qty is not None else None, "images": parse_images(r, img_cols)}
+        parsed[key] = {"sku": sku, "price": to_float(g(r, "price"))}
     note("Comparing with the catalog", 0, len(parsed))
-    prods = {r["sku"].lower(): r for r in conn().execute(
-        "SELECT sku, name, listed, wayfair_sku_number, wayfair_price, wayfair_qty FROM products WHERE active=1")}
+    prods = {r["sku"].lower(): r for r in conn().execute("SELECT sku, name, listed, wayfair_price FROM products WHERE active=1")}
     matched = [k for k in parsed if k in prods]
-    changes, price_changes, qty_changes, new_links = [], 0, 0, 0
-    for n, k in enumerate(matched, start=1):
-        if n % 2000 == 0:
-            note("Comparing with the catalog", n, len(matched))
+    changes, price_changes = [], 0
+    for k in matched:
         p, m = prods[k], parsed[k]
         pc = m["price"] is not None and (p["wayfair_price"] is None or abs((p["wayfair_price"] or 0) - m["price"]) > 0.001)
-        qc = m["qty"] is not None and (p["wayfair_qty"] is None or int(p["wayfair_qty"]) != m["qty"])
-        nc = bool(m["sku_number"]) and (p["wayfair_sku_number"] or "") != m["sku_number"]
         price_changes += pc
-        qty_changes += qc
-        new_links += nc
-        if (pc or qc) and len(changes) < 60:
-            changes.append({"sku": p["sku"], "name": p["name"], "old_price": p["wayfair_price"], "new_price": m["price"],
-                            "old_qty": p["wayfair_qty"], "new_qty": m["qty"]})
-    # rounded numbers are ignored; how many of those products already have a good number, and how many don't?
-    rounded_matched = [k for k in rounded_skus if k in prods]
-    rounded_kept = sum(1 for k in rounded_matched if prods[k]["wayfair_sku_number"])
+        if pc and len(changes) < 60:
+            changes.append({"sku": p["sku"], "name": p["name"], "old_price": p["wayfair_price"], "new_price": m["price"]})
     not_in_catalog = [parsed[k]["sku"] for k in parsed if k not in prods]
     missing_listed = [p["sku"] for k, p in prods.items() if k not in parsed and p["listed"]]
-    will_clear = conn().execute("""SELECT COUNT(*) FROM products WHERE active=1 AND (wayfair_price IS NOT NULL
-        OR wayfair_qty IS NOT NULL OR wayfair_updated_at IS NOT NULL)""").fetchone()[0] - sum(
-        1 for k in matched if prods[k]["wayfair_price"] is not None or prods[k]["wayfair_qty"] is not None)
+    will_clear = sum(1 for k, p in prods.items() if k not in parsed and p["wayfair_price"] is not None)
     token = secrets.token_hex(12)
     MZ_PENDING.clear()   # only the latest preview is kept
-    MZ_PENDING[token] = {"filename": filename, "rows": parsed, "at": time.time(), "matched": len(matched),
-                         "has_images": bool(img_cols)}
-    return {**base, "ok": True, "token": token, "rows": len(parsed), "matched": len(matched),
-            "will_clear": max(0, will_clear), "has_images": bool(img_cols),
-            "image_columns": [header[i] for i in img_cols if i < len(header)],
-            "with_images": sum(1 for k in matched if parsed[k]["images"]),
-            "image_urls": sum(len(parsed[k]["images"]) for k in matched),
-            "price_changes": price_changes, "qty_changes": qty_changes, "sku_numbers_new": new_links,
-            "duplicates": dup, "blank_sku": blank, "rounded_sku_numbers": rounded,
-            "rounded_kept": rounded_kept, "rounded_missing": len(rounded_matched) - rounded_kept,
+    MZ_PENDING[token] = {"filename": filename, "rows": parsed, "at": time.time(), "matched": len(matched)}
+    return {**base, "ok": True, "token": token, "rows": len(parsed), "matched": len(matched), "will_clear": will_clear,
+            "price_changes": price_changes, "duplicates": dup, "blank_sku": blank,
             "not_in_catalog": len(not_in_catalog), "not_in_catalog_sample": not_in_catalog[:40],
-            "missing_listed": len(missing_listed), "missing_listed_sample": missing_listed[:40],
-            "has_sku_number": "sku_number" in cols, "changes": changes}
+            "missing_listed": len(missing_listed), "missing_listed_sample": missing_listed[:40], "changes": changes}
 
 
 def _mz_pending(token: str) -> dict:
@@ -499,12 +441,12 @@ def _mz_pending(token: str) -> dict:
 
 
 def mz_apply(token: str, clear_missing: bool, user: str, progress=None) -> dict:
+    """Write the file's prices into IMPORTED PRICE. Quantity, Wayfair SKU number and images are left as they are."""
     note = progress or (lambda *a: None)
     pending = _mz_pending(token)
     rows, now = pending["rows"], now_str()
-    has_images = pending.get("has_images", False)
-    updated = cleared = with_images = 0
-    versions.take_if_edited("Before the Wayfair import", user)
+    updated = cleared = 0
+    versions.take_if_edited("Before the Wayfair price import", user)
     with tx() as c:
         products = c.execute("SELECT sku FROM products WHERE active=1").fetchall()
         for n, p in enumerate(products, start=1):
@@ -512,27 +454,17 @@ def mz_apply(token: str, clear_missing: bool, user: str, progress=None) -> dict:
                 note("Saving the products", n, len(products))
             m = rows.get(p["sku"].lower())
             if m:
-                c.execute("""UPDATE products SET wayfair_sku_number=COALESCE(NULLIF(?,''), wayfair_sku_number),
-                    wayfair_price=?, wayfair_qty=?, wayfair_updated_at=? WHERE sku=?""",
-                          (m["sku_number"], m["price"], m["qty"], now, p["sku"]))
-                if has_images:         # the images always follow the latest download, like price and quantity
-                    c.execute("UPDATE products SET images=? WHERE sku=?",
-                              (json.dumps(m["images"]) if m["images"] else None, p["sku"]))
-                    with_images += bool(m["images"])
+                c.execute("UPDATE products SET wayfair_price=?, wayfair_updated_at=? WHERE sku=?", (m["price"], now, p["sku"]))
                 updated += 1
             elif clear_missing:
-                cleared += c.execute("""UPDATE products SET wayfair_price=NULL, wayfair_qty=NULL, wayfair_updated_at=NULL
-                    WHERE sku=? AND (wayfair_price IS NOT NULL OR wayfair_qty IS NOT NULL
-                    OR wayfair_updated_at IS NOT NULL)""", (p["sku"],)).rowcount
-                if has_images:
-                    c.execute("UPDATE products SET images=NULL WHERE sku=?", (p["sku"],))
-        summary = {"rows": len(rows), "updated": updated, "cleared": cleared, "clear_missing": clear_missing,
-                   "with_images": with_images}
+                cleared += c.execute("UPDATE products SET wayfair_price=NULL WHERE sku=? AND wayfair_price IS NOT NULL",
+                                     (p["sku"],)).rowcount
+        summary = {"rows": len(rows), "updated": updated, "cleared": cleared, "clear_missing": clear_missing}
         c.execute("INSERT INTO wayfair_imports(at, user, filename, summary) VALUES(?,?,?,?)",
                   (now, user, pending["filename"], json.dumps(summary)))
-        log_activity(c, user, "imported the Wayfair download", "",
-                     f"{updated:,} products updated from {pending['filename']}" +
-                     (f", {cleared:,} not in the file were cleared" if cleared else ""))
+        log_activity(c, user, "imported the Wayfair prices", "",
+                     f"{updated:,} products got their imported price from {pending['filename']}" +
+                     (f", {cleared:,} not in the file had theirs cleared" if cleared else ""))
     MZ_PENDING.clear()
     return {"ok": True, **summary}
 

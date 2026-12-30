@@ -111,12 +111,13 @@ def import_file(filename: str, data: bytes, user: str) -> dict:
             mismatch += chk == "MISMATCH"
             c.execute("INSERT INTO inventory_groups(grp, part, mplid, sku, warehouses, chk, why) VALUES(?,?,?,?,?,?,?)",
                       (g, recs[0]["part"], recs[0]["mplid"], skus.get(recs[0]["mplid"].lower()), len(recs), chk, why))
-            # The catalog's IMPORTED INVENTORY and IMPORTED PRICE come from the product's first warehouse row
+            # The catalog's IMPORTED INVENTORY comes from the product's first warehouse row. IMPORTED PRICE is not set here:
+            # it comes from the Wayfair price file (Wayfair page, Upload a download).
             sku = skus.get(recs[0]["mplid"].lower())
             if sku:
                 qty = to_float(recs[0]["in_stock"])
-                c.execute("UPDATE products SET wayfair_qty=?, wayfair_price=?, wayfair_updated_at=? WHERE sku=?",
-                          (int(qty) if qty is not None else None, to_float(recs[0]["price"]), now, sku))
+                c.execute("UPDATE products SET wayfair_qty=?, wayfair_updated_at=? WHERE sku=?",
+                          (int(qty) if qty is not None else None, now, sku))
                 filled += 1
             c.executemany(f"INSERT INTO inventory_rows(grp, {', '.join(FIELDS)}) VALUES(?{', ?' * len(FIELDS)})",
                           [(g, *[r[f] for f in FIELDS]) for r in recs])
@@ -126,7 +127,7 @@ def import_file(filename: str, data: bytes, user: str) -> dict:
         set_setting(c, "inventory_import", json.dumps(info))
         log_activity(c, user, "imported the Inventory Data", "",
                      f"{info['products']:,} products ({info['rows']:,} warehouse rows) from {filename}: {mismatch:,} mismatched, "
-                     f"{filled:,} catalog products got their imported inventory and price")
+                     f"{filled:,} catalog products got their imported inventory")
     return {"ok": True, **info}
 
 

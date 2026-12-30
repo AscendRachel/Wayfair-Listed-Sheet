@@ -2,7 +2,7 @@ import math
 
 from fastapi.testclient import TestClient
 
-from app import auth
+from app import auth, db
 from app.main import app
 
 
@@ -123,20 +123,26 @@ def test_pricing_save_recalculates_everything(loaded):
 
 
 def test_wayfair_flow(loaded):
-    csv_bytes = b"Seller SKU,SKU Number,Price,Quantity\nSKU-1,555,30.00,4\nSKU-2,556,9.99,0\nGHOST,1,1,1\n"
+    # the Wayfair price file: it sets only IMPORTED PRICE (CurrentBaseCost), matched by the skus column
+    csv_bytes = b"SupplierPartNumber,Status,skus,CurrentBaseCost\nMAX-1,Active,SKU-1,30.00\nMAX-2,Active,SKU-2,9.99\nX,Active,GHOST,1\n"
     pv = loaded.post("/api/wayfair/preview", content=csv_bytes, headers={"X-Filename": "dl.csv"}).json()
-    assert pv["ok"] and pv["matched"] == 2 and pv["not_in_catalog"] == 1
+    assert pv["ok"] and pv["matched"] == 2 and pv["not_in_catalog"] == 1 and pv["price_changes"] == 2
+    assert pv["headers"][pv["mapping"]["sku"]] == "skus" and pv["headers"][pv["mapping"]["price"]] == "CurrentBaseCost"
     loaded.post("/api/wayfair/apply", json={"token": pv["token"], "clear_missing": True})
+    p1 = loaded.get("/api/products/SKU-1").json()["product"]
+    assert p1["wayfair_price"] == 30 and p1["wayfair_qty"] is None                     # the inventory is left alone
     c = loaded.get("/api/queues").json()["counts"]
     assert c["mz-price"] == 2                  # 30.00 != 19.24 and 9.99 != its promo price 15.00
-    assert c["mz-zero-on"] == 1                # SKU-2: qty 0 while inventory on
     assert c["mz-missing"] == 1                # only SKU-3 is flagged listed and absent from the file (SKU-4 isn't listed)
+    # a file without a quantity column is fine; one without a price column is not
+    assert not loaded.post("/api/wayfair/preview", content=b"skus,Status\nSKU-1,Active\n", headers={"X-Filename": "n.csv"}).json()["ok"]
     # a file that matches nothing is refused instead of wiping everything
-    bad = loaded.post("/api/wayfair/preview", content=b"SKU,Price,Qty\nNOPE,1,1\n", headers={"X-Filename": "x.csv"}).json()
+    bad = loaded.post("/api/wayfair/preview", content=b"SKU,Price\nNOPE,1\n", headers={"X-Filename": "x.csv"}).json()
     assert bad["matched"] == 0 and bad["will_clear"] >= 1
     r = loaded.post("/api/wayfair/apply", json={"token": bad["token"], "clear_missing": True})
     assert r.status_code == 400 and loaded.get("/api/queues").json()["counts"]["mz-price"] == 2
-    # the Wayfair SKU number is searchable, editable and exported
+    # the Wayfair SKU number (left by older imports) is searchable, and nobody can type over it
+    db.conn().execute("UPDATE products SET wayfair_sku_number='555' WHERE sku='SKU-1'")
     assert [p["sku"] for p in loaded.get("/api/products", params={"q": "555"}).json()["items"]] == ["SKU-1"]
     assert loaded.get("/api/products/SKU-1").json()["product"]["wayfair_sku_number"] == "555"
     # ...but only the import can write it: nobody can type over it (the drawer, the API or the sheet)

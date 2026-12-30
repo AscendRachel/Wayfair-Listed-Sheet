@@ -213,46 +213,26 @@ def test_sku_rename_follows_history_and_undoes(loaded):
     assert x["remarks"] == "" and len(loaded.get("/api/products/SKU-1").json()["history"]) == 1
 
 
-def test_wayfair_import_brings_the_product_images(loaded):
-    # one column per image
-    f1 = (b"Seller SKU,SKU Number,Price,Quantity,Image 1,Image 2,Image Count\n"
-          b"SKU-1,555,30.00,4,https://cdn.example.com/a.jpg,//cdn.example.com/b.jpg,2\n"
-          b"SKU-2,556,9.99,1,https://cdn.example.com/c.jpg,,1\n"
-          b"SKU-3,557,5,2,,,0\n")
-    pv = loaded.post("/api/wayfair/preview", content=f1, headers={"X-Filename": "dl.csv"}).json()
-    assert pv["ok"] and pv["has_images"] and pv["image_columns"] == ["Image 1", "Image 2"]
-    assert pv["with_images"] == 2 and pv["image_urls"] == 3
-    loaded.post("/api/wayfair/apply", json={"token": pv["token"], "clear_missing": True})
-    assert row(loaded, "SKU-1")["images"] == ["https://cdn.example.com/a.jpg", "https://cdn.example.com/b.jpg"]
-    assert row(loaded, "SKU-2")["images"] == ["https://cdn.example.com/c.jpg"] and row(loaded, "SKU-3")["images"] == []
-    # one column holding several links, a newer download replaces the old ones, products missing from it are cleared
-    f2 = b"SKU,SKU Number,Price,Qty,Image URLs\nSKU-1,555,30,4,\"https://x.test/1.png | https://x.test/2.png; https://x.test/3.png\"\n"
-    pv = loaded.post("/api/wayfair/preview", content=f2, headers={"X-Filename": "dl2.csv"}).json()
-    assert pv["has_images"] and pv["with_images"] == 1
-    loaded.post("/api/wayfair/apply", json={"token": pv["token"], "clear_missing": True})
-    assert row(loaded, "SKU-1")["images"] == ["https://x.test/1.png", "https://x.test/2.png", "https://x.test/3.png"]
-    assert row(loaded, "SKU-2")["images"] == []
-    # a download without image columns leaves the images alone; columns can be picked by hand
-    loaded.post("/api/wayfair/apply", json={"token": loaded.post("/api/wayfair/preview", content=f1, headers={"X-Filename": "a.csv"}).json()["token"], "clear_missing": False})
-    f3 = b"SKU,Price,Qty,Pics\nSKU-1,30,4,https://y.test/z.jpg\n"
-    p3 = loaded.post("/api/wayfair/preview", content=f3, headers={"X-Filename": "dl3.csv"}).json()
-    assert p3["has_images"] is False                                                            # "Pics" isn't a name we know
-    p3 = loaded.post("/api/wayfair/preview", content=f3, headers={"X-Filename": "dl3.csv", "X-Mapping": '{"sku":0,"price":1,"qty":2,"images":[3]}'}).json()
-    assert p3["has_images"] and p3["with_images"] == 1
-
-
-def test_rounded_sku_numbers_never_overwrite_good_ones(loaded):
-    # SKU-1 already has a good number from an earlier import; SKU-2 has none. The file has Excel-rounded numbers for both.
+def test_the_wayfair_price_upload_sets_only_the_imported_price(loaded):
+    db.conn().execute("UPDATE products SET wayfair_qty=7, images='[\"https://cdn.example.com/a.jpg\"]' WHERE sku='SKU-1'")
     _give_sku_number()
-    f = b"seller_sku,sku_number,price,quantity\nSKU-1,4.30503E+17,30,4\nSKU-2,4.36087E+17,9.99,1\nSKU-3,557,5,2\n"
+    f = b"SupplierPartNumber,Status,skus,CurrentBaseCost,Image 1,Quantity\nMAX-1,Active,SKU-1,30,https://x.test/1.png,99\n"
     pv = loaded.post("/api/wayfair/preview", content=f, headers={"X-Filename": "dl.csv"}).json()
-    assert pv["rounded_sku_numbers"] == 2 and pv["rounded_kept"] == 1 and pv["rounded_missing"] == 1
-    assert pv["sku_numbers_new"] == 1                                                  # only SKU-3's number is usable
+    assert pv["ok"] and set(pv["mapping"]) == {"sku", "price"}
     loaded.post("/api/wayfair/apply", json={"token": pv["token"], "clear_missing": False})
-    assert row(loaded, "SKU-1")["wayfair_sku_number"] == "430503183213510657"           # untouched
-    assert not row(loaded, "SKU-2")["wayfair_sku_number"]                               # stays blank, not "4.36087E+17"
-    assert row(loaded, "SKU-3")["wayfair_sku_number"] == "557"
-    assert row(loaded, "SKU-1")["wayfair_price"] == 30                                  # price/qty still update
+    x = row(loaded, "SKU-1")
+    assert x["wayfair_price"] == 30 and x["wayfair_qty"] == 7                          # quantity, images and number untouched
+    assert x["images"] == ["https://cdn.example.com/a.jpg"] and x["wayfair_sku_number"] == "430503183213510657"
+    # clearing the products missing from the file clears only their price
+    db.conn().execute("UPDATE products SET wayfair_price=5, wayfair_qty=2 WHERE sku='SKU-2'")
+    pv = loaded.post("/api/wayfair/preview", content=f, headers={"X-Filename": "dl.csv"}).json()
+    loaded.post("/api/wayfair/apply", json={"token": pv["token"], "clear_missing": True})
+    assert row(loaded, "SKU-2")["wayfair_price"] is None and row(loaded, "SKU-2")["wayfair_qty"] == 2
+    # the columns can be picked by hand
+    f2 = b"SKU,Amount\nSKU-1,31\n"
+    assert not loaded.post("/api/wayfair/preview", content=f2, headers={"X-Filename": "m.csv"}).json()["ok"]
+    pv = loaded.post("/api/wayfair/preview", content=f2, headers={"X-Filename": "m.csv", "X-Mapping": '{"sku":0,"price":1}'}).json()
+    assert pv["ok"] and pv["matched"] == 1 and pv["price_changes"] == 1
 
 
 def test_column_filters(loaded):
@@ -454,12 +434,11 @@ def test_wayfair_columns_are_locked_to_the_import(loaded):
     r = cells(loaded, ("SKU-1", "wayfair_sku_number", ""))
     assert r["changed"] == 0 and r["error_count"] == 1
     assert row(loaded, "SKU-1")["wayfair_sku_number"] == "430503183213510657"
-    # the import itself still writes them
-    csv = b"SKU,Price,Qty,SKU Number\nSKU-1,31,8,777\n"
+    # the imports themselves still write them
+    csv = b"SKU,Price\nSKU-1,31\n"
     pv = loaded.post("/api/wayfair/preview", content=csv, headers={"X-Filename": "m.csv"}).json()
     assert loaded.post("/api/wayfair/apply", json={"token": pv["token"], "clear_missing": False}).status_code == 200
-    x = row(loaded, "SKU-1")
-    assert (x["wayfair_sku_number"], x["wayfair_price"], x["wayfair_qty"]) == ("777", 31, 8)
+    assert row(loaded, "SKU-1")["wayfair_price"] == 31
     # bulk edits can't reach them either
     assert loaded.post("/api/products/bulk", json={"skus": ["SKU-1"], "patch": {"wayfair_qty": 1}, "action": "x"}).status_code == 400
 
@@ -512,9 +491,10 @@ def test_admin_chooses_who_can_edit_each_column(loaded):
     assert loaded.post("/api/locks", json={"col": "remarks", "mode": "sometimes"}).status_code == 400
     assert any(a["action"] == "protected a column" for a in loaded.get("/api/activity").json()["items"])
     # imports are never blocked by protection
-    pv = loaded.post("/api/wayfair/preview", content=b"SKU,Price,Qty,SKU Number\nSKU-1,31,8,777\n", headers={"X-Filename": "m.csv"}).json()
+    loaded.post("/api/locks", json={"col": "wayfair_price", "mode": "nobody"})
+    pv = loaded.post("/api/wayfair/preview", content=b"SKU,Price\nSKU-1,31\n", headers={"X-Filename": "m.csv"}).json()
     assert loaded.post("/api/wayfair/apply", json={"token": pv["token"], "clear_missing": False}).status_code == 200
-    assert row(loaded, "SKU-1")["wayfair_sku_number"] == "777"
+    assert row(loaded, "SKU-1")["wayfair_price"] == 31
 
 
 def test_work_list_survives_reloads_and_only_closes_on_confirm(loaded):
@@ -601,7 +581,7 @@ def _wait_wayfair_job(c):
 
 
 def test_the_wayfair_import_runs_in_the_background_with_progress(loaded):
-    data = b"SKU,Price,Qty,SKU Number\nSKU-1,31,8,777\nSKU-2,9,3,888\nNOPE,1,1,1\n"
+    data = b"skus,CurrentBaseCost\nSKU-1,31\nSKU-2,9\nNOPE,1\n"
     started = loaded.post("/api/wayfair/preview/start", content=data, headers={"X-Filename": "m.csv"}).json()
     assert started["state"] == "running" and started["kind"] == "preview" and started["filename"] == "m.csv"
     job = _wait_wayfair_job(loaded)
@@ -609,12 +589,12 @@ def test_the_wayfair_import_runs_in_the_background_with_progress(loaded):
     pv = job["result"]
     assert pv["ok"] and pv["rows"] == 3 and pv["matched"] == 2 and pv["token"]
     # nothing is applied by a preview; Apply is its own job and refuses an unknown or old preview up front
-    assert row(loaded, "SKU-1")["wayfair_sku_number"] != "777"
+    assert row(loaded, "SKU-1")["wayfair_price"] != 31
     assert loaded.post("/api/wayfair/apply/start", json={"token": "nope"}).status_code == 400
     assert loaded.post("/api/wayfair/apply/start", json={"token": pv["token"], "clear_missing": False}).json()["kind"] == "apply"
     done = _wait_wayfair_job(loaded)
     assert done["state"] == "done" and done["kind"] == "apply" and done["result"]["updated"] >= 2
-    assert row(loaded, "SKU-1")["wayfair_sku_number"] == "777" and row(loaded, "SKU-2")["wayfair_sku_number"] == "888"
+    assert row(loaded, "SKU-1")["wayfair_price"] == 31 and row(loaded, "SKU-2")["wayfair_price"] == 9
     # a preview that was already applied can't be applied again, and a finished preview is not offered twice
     assert loaded.post("/api/wayfair/apply/start", json={"token": pv["token"]}).status_code == 400
     # a file that can't be read ends as a plain error on the job, not a hung screen

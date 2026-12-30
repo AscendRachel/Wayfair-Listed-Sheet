@@ -1,4 +1,5 @@
-// Wayfair sync: upload the Wayfair "Download Listing", preview what changes, then apply.
+// Wayfair sync: upload the Wayfair price file, preview what changes, then apply. It sets only IMPORTED PRICE;
+// IMPORTED INVENTORY comes from the Inventory Data page (the All Inventory Export).
 import { $, api, ago, confirmBox, download, esc, fmt, money, toast } from "./util.js";
 import { go } from "./main.js";
 
@@ -10,11 +11,11 @@ export async function mount(el, params, ctx) {
   let preview = null, file = null, clear = true, job = null, watching = false, media = null;
 
   const draw = () => {
-    el.innerHTML = `<div class="section-head"><div><h2>Wayfair sync</h2><p>Replaces pasting the Download Listing into the Wayfair_Data sheet. Products are matched by SKU, then their Wayfair SKU number, price and quantity are updated.</p></div>
+    el.innerHTML = `<div class="section-head"><div><h2>Wayfair sync</h2><p>Upload the Wayfair price file (SupplierPartNumber, Status, skus, CurrentBaseCost). Products are matched by SKU and get their <b>IMPORTED PRICE</b>. <b>IMPORTED INVENTORY</b> comes from the <a href="#inventory">Inventory Data</a> upload.</p></div>
       <div class="btnrow"><button class="btn" id="fixes" ${c["mz-price"] ? "" : "disabled"}>Export ${fmt(c["mz-price"] || 0)} price fixes (CSV)</button></div></div>
       <div class="qgrid" style="margin-bottom:16px">${["mz-missing", "mz-stock-off", "mz-zero-on", "mz-price"].map((k) => `<button class="qcard ${c[k] ? "warn" : "zero"}" data-queue="${k}"><span class="qn">${fmt(c[k] || 0)}</span><span class="ql">${esc(ctx.meta.queues[k].label)}</span></button>`).join("")}</div>
-      ${admin ? `<div class="card"><h3>Upload a download</h3><p class="muted">CSV or Excel. Nothing changes until you review the preview and click Apply.</p>
-        <input type="file" id="file" accept=".csv,.tsv,.txt,.xlsx,.xlsm"></div>` : `<div class="banner">Only admins can import a Wayfair download.</div>`}
+      ${admin ? `<div class="card"><h3>Upload a download</h3><p class="muted">The Wayfair price file, CSV or Excel. It sets only the imported price. Nothing changes until you review the preview and click Apply.</p>
+        <input type="file" id="file" accept=".csv,.tsv,.txt,.xlsx,.xlsm"></div>` : `<div class="banner">Only admins can import the Wayfair prices.</div>`}
       <div id="job"></div>
       <div id="pv"></div>
       ${admin ? `<div class="card" style="margin-top:16px"><h3>🖼 Import marketplace images</h3><p class="muted">The Wayfair <b>Media Export</b> (one row per image). Its rows are merged by the SKU in column C, so each catalog product gets all its images in the 🖼 M column. Products that aren't in the file keep the images they have.</p>
@@ -49,12 +50,10 @@ export async function mount(el, params, ctx) {
     const inp = $("#mfile"); if (inp) inp.value = "";
   }
 
-  // The column pickers: one select per field, and a multi-select for the image columns.
+  // The column pickers: which column holds the SKU and which the price.
   const mapForm = (p) => `<div class="formgrid">
-    ${["sku", "sku_number", "price", "qty"].map((k) => `<label class="field"><span>${{ sku: "SKU column", sku_number: "Wayfair SKU number (optional)", price: "Price column", qty: "Quantity column" }[k]}</span>
-      <select data-map="${k}"><option value="-1">— none —</option>${p.headers.map((h, i) => `<option value="${i}" ${p.mapping[k] === i ? "selected" : ""}>${esc(h)}</option>`).join("")}</select></label>`).join("")}
-    <label class="field"><span>Image link columns (optional, Ctrl+click for several)</span>
-      <select data-map="images" multiple size="4">${p.headers.map((h, i) => `<option value="${i}" ${(p.mapping.images || []).includes(i) ? "selected" : ""}>${esc(h)}</option>`).join("")}</select></label></div>`;
+    ${["sku", "price"].map((k) => `<label class="field"><span>${{ sku: "SKU column", price: "Price column" }[k]}</span>
+      <select data-map="${k}"><option value="-1">— none —</option>${p.headers.map((h, i) => `<option value="${i}" ${p.mapping[k] === i ? "selected" : ""}>${esc(h)}</option>`).join("")}</select></label>`).join("")}</div>`;
 
   const drawPreview = () => {
     const p = preview;
@@ -65,17 +64,12 @@ export async function mount(el, params, ctx) {
     }
     $("#pv").innerHTML = `<div class="card" style="margin-top:16px"><h3>Preview: ${esc(p.filename)}</h3>
       <div class="stats"><div class="stat"><div class="v">${fmt(p.rows)}</div><div class="l">rows in file</div></div><div class="stat"><div class="v">${fmt(p.matched)}</div><div class="l">matched to catalog</div></div>
-        <div class="stat"><div class="v">${fmt(p.price_changes)}</div><div class="l">price changes</div></div><div class="stat"><div class="v">${fmt(p.qty_changes)}</div><div class="l">quantity changes</div></div>
+        <div class="stat"><div class="v">${fmt(p.price_changes)}</div><div class="l">price changes</div></div>
         <div class="stat"><div class="v">${fmt(p.not_in_catalog)}</div><div class="l">not in catalog</div></div><div class="stat"><div class="v">${fmt(p.missing_listed)}</div><div class="l">listed but not in file</div></div></div>
-      <p>${p.has_images
-        ? `🖼 <b>${fmt(p.with_images)}</b> matched products get images (${fmt(p.image_urls)} links from ${p.image_columns.map((c) => `“${esc(c)}”`).join(", ")}).`
-        : `🖼 <b>No image columns found</b>, so product images won't change. If the file has image links, pick their columns below.`}</p>
       <details style="margin:6px 0 10px"><summary class="muted" style="cursor:pointer">Columns used (change if something looks wrong)</summary>${mapForm(p)}
         <div class="btnrow" style="margin-top:10px"><button class="btn small" id="remap">Re-check with these columns</button></div></details>
-      ${p.rounded_sku_numbers ? `<div class="banner"><b>${fmt(p.rounded_sku_numbers)} SKU numbers in this file are rounded</b> (like 4.36087E+17: Excel dropped the digits), so they were <b>ignored</b> and won't overwrite anything.
-        ${fmt(p.rounded_kept)} of those products keep the SKU number they already have${p.rounded_missing ? `; <b>${fmt(p.rounded_missing)}</b> have none yet and stay blank until you re-export the file with the SKU number column formatted as Text` : ""}.</div>` : ""}
-      ${p.changes.length ? `<div class="tablewrap" style="max-height:260px"><table><thead><tr><th>SKU</th><th>Product</th><th class="num">Price</th><th class="num">Qty</th></tr></thead><tbody>${p.changes.map((x) => `<tr><td class="mono">${esc(x.sku)}</td><td class="name"><div class="t">${esc(x.name)}</div></td><td class="num">${money(x.old_price)} → <b>${money(x.new_price)}</b></td><td class="num">${x.old_qty ?? "—"} → <b>${x.new_qty ?? "—"}</b></td></tr>`).join("")}</tbody></table></div><p class="hint">Showing the first ${p.changes.length} changes.</p>` : ""}
-      <label class="check" style="margin-top:10px"><input type="checkbox" id="clear" ${clear ? "checked" : ""}> Clear Wayfair price/qty for the <b>${fmt(p.will_clear)}</b> products that have values but aren't in this file</label>
+      ${p.changes.length ? `<div class="tablewrap" style="max-height:260px"><table><thead><tr><th>SKU</th><th>Product</th><th class="num">Imported price</th></tr></thead><tbody>${p.changes.map((x) => `<tr><td class="mono">${esc(x.sku)}</td><td class="name"><div class="t">${esc(x.name)}</div></td><td class="num">${money(x.old_price)} → <b>${money(x.new_price)}</b></td></tr>`).join("")}</tbody></table></div><p class="hint">Showing the first ${p.changes.length} changes.</p>` : ""}
+      <label class="check" style="margin-top:10px"><input type="checkbox" id="clear" ${clear ? "checked" : ""}> Clear the imported price of the <b>${fmt(p.will_clear)}</b> products that have one but aren't in this file</label>
       <div class="btnrow end"><button class="btn" id="cancel">Cancel</button><button class="btn primary" id="apply">Apply to ${fmt(p.matched)} products</button></div></div>`;
   };
 
@@ -155,7 +149,7 @@ export async function mount(el, params, ctx) {
       upload(m);
     }
     if (t.closest("#apply")) {
-      if (!(await confirmBox("Apply this download?", `${fmt(preview.matched)} products get new Wayfair price and quantity.${clear && preview.will_clear ? ` ${fmt(preview.will_clear)} products not in the file will have theirs cleared.` : ""}`, "Apply"))) return;
+      if (!(await confirmBox("Apply these prices?", `${fmt(preview.matched)} products get their imported price from this file (their imported inventory doesn't change).${clear && preview.will_clear ? ` ${fmt(preview.will_clear)} products not in the file will have their imported price cleared.` : ""}`, "Apply"))) return;
       try {
         job = await api("/api/wayfair/apply/start", { token: preview.token, clear_missing: clear });
         showJob(job);

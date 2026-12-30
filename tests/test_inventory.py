@@ -28,7 +28,8 @@ def test_inventory_import_and_listing(loaded):
     assert r["products"] == 3 and r["rows"] == 9 and r["mismatch"] == 2 and r["ok_products"] == 1
     assert r["catalog_filled"] == 2                                     # P9's SKU-9 isn't in the catalog
     p1 = loaded.get("/api/products/SKU-1").json()["product"]
-    assert p1["wayfair_qty"] == 3 and p1["wayfair_price"] == 9.99      # the first warehouse row (CO), not FL's 0
+    assert p1["wayfair_qty"] == 3                                       # the first warehouse row (CO), not FL's 0
+    assert p1["wayfair_price"] is None                                  # the price comes from the Wayfair price file instead
     d = loaded.get("/api/inventory", params={"show": "mismatch"}).json()
     assert d["page"] == 0 and d["total"] == 2
     assert [g["part"] for g in d["groups"]] == ["P1", "P9"] and d["counts"]["not_in_catalog"] == 1
